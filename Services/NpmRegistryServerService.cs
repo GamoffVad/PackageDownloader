@@ -63,10 +63,8 @@ public class NpmRegistryServerService
         {
             StartInfo = new ProcessStartInfo
             {
-                // Запускаем через cmd.exe /d /c, чтобы даже если «node» — это .cmd-шим
-                // (nvm-windows, Volta и т.п.), окно консоли никогда не появлялось.
-                FileName         = "cmd.exe",
-                Arguments        = $"/d /c node \"{scriptPath}\"",
+                // В переносимой сборке Node.js находится рядом с приложением.
+                FileName         = NodeRuntime.ExecutablePath,
                 WorkingDirectory = Path.GetDirectoryName(scriptPath)!,
                 UseShellExecute        = false,
                 CreateNoWindow         = true,
@@ -83,6 +81,7 @@ public class NpmRegistryServerService
             EnableRaisingEvents = true,
         };
 
+        p.StartInfo.ArgumentList.Add(scriptPath);
         p.OutputDataReceived += (_, e) => { if (e.Data is { } s) _log?.Report(s); };
         p.ErrorDataReceived  += (_, e) =>
         {

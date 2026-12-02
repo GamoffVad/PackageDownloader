@@ -572,6 +572,16 @@
                              Foreground="{DynamicResource TextBrush}"/>
                 </StackPanel>
               </Button>
+              <Button x:Name="NpmLockBtn" Click="NpmPackageLock_Click" MinWidth="190" Margin="0,0,8,0"
+                      AutomationProperties.Name="Скачать по package-lock.json"
+                      ToolTip="Выбрать package-lock.json: скачать точные версии и проверить контрольные суммы. Требуется Node.js 18 или новее.">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE72E;" FontSize="13"
+                             Foreground="{DynamicResource TextBrush}"/>
+                  <TextBlock Text="По package-lock.json" VerticalAlignment="Center" Margin="6,0,0,0"
+                             Foreground="{DynamicResource TextBrush}"/>
+                </StackPanel>
+              </Button>
               <Button x:Name="NpmDownloadBtn" Style="{StaticResource AccentButton}"
                       Click="NpmDownload_Click" MinWidth="130">
                 <StackPanel Orientation="Horizontal">

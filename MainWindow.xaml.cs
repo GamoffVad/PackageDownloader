@@ -244,6 +244,7 @@ public partial class MainWindow : Window
     public void PrepareExit()
     {
         _exiting = true;
+        _npmCts?.Cancel();
         _npmServer.Stop();
         _nugetServer.Stop();
     }
@@ -1062,12 +1063,55 @@ public partial class MainWindow : Window
         finally { SetNpmBusy(false); _npmCts = null; RefreshLocal(); }
     }
 
+    /// <summary>Загрузка точных версий package-lock.json без повторного разрешения зависимостей.</summary>
+    private async void NpmPackageLock_Click(object sender, RoutedEventArgs e)
+    {
+        if (_npmCts is not null) return;
+        var dir = _settings.NpmOutputDir.Trim();
+        if (string.IsNullOrEmpty(dir)) { NpmLog_Append("⚠ Папка не задана — откройте Настройки"); return; }
+
+        var dialog = new OpenFileDialog
+        {
+            Title = "Выберите package-lock.json",
+            Filter = "Lock-файлы npm|package-lock.json;npm-shrinkwrap.json|JSON (*.json)|*.json",
+            CheckFileExists = true,
+            Multiselect = false,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        using var cts = new CancellationTokenSource();
+        _npmCts = cts;
+        SetNpmBusy(true);
+        NpmLog.Text = "";
+        NpmLog_Append($"Lock-файл: {dialog.FileName}");
+        NpmLog_Append($"Точные версии с проверкой контрольных сумм → {dir}");
+        NpmLog_Append($"Источник: {_settings.NpmRegistryUrl}");
+        var progress = new Progress<string>(NpmLog_Append);
+        try
+        {
+            var code = await new NpmLockDownloadService().DownloadAsync(
+                dialog.FileName, dir, _settings.NpmRegistryUrl, progress, cts.Token);
+            NpmLog_Append(code == 0
+                ? "✔ Все пакеты из lock-файла готовы и проверены."
+                : "✗ Набор не готов: проверьте ошибки выше. Если создан npm-lock-report.json, он содержит список ошибок.");
+        }
+        catch (OperationCanceledException) { NpmLog_Append("⚠ Загрузка по lock-файлу отменена. Проверенные архивы сохранены."); }
+        catch (Exception ex) { NpmLog_Append($"✗ {ex.Message}"); }
+        finally
+        {
+            _npmCts = null;
+            SetNpmBusy(false);
+            if (!_exiting) RefreshLocal();
+        }
+    }
+
     private void NpmCancel_Click(object sender, RoutedEventArgs e) => _npmCts?.Cancel();
 
     private void SetNpmBusy(bool busy)
     {
         NpmDownloadBtn.IsEnabled = !busy;
         NpmJsonBtn.IsEnabled     = !busy;
+        NpmLockBtn.IsEnabled     = !busy;
         NpmSearchBtn.IsEnabled   = !busy;
         NpmProgress.Visibility   = busy ? Visibility.Visible : Visibility.Collapsed;
         NpmCancelBtn.Visibility  = busy ? Visibility.Visible : Visibility.Collapsed;

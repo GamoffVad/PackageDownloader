@@ -22,12 +22,13 @@ import { createHash } from 'node:crypto'
 
 const PORT = parseInt(process.env.NPM_REGISTRY_PORT ?? '4873', 10)
 const DIR  = process.env.NPM_PACKAGES_DIR ?? ''
+const REVISION = '2026-10-15-package-paths'
 
 // Как часто перечитывать папку с пакетами (мс) — чтобы новые загрузки
 // подхватывались без перезапуска сервера.
 const RESCAN_MS = 5000
 
-// Карта «имя файла .tgz → абсолютный путь» (пакеты лежат во вложенных папках).
+// Имя пакета входит в ключ: у разных пакетов могут совпадать имена архивов.
 let tgzPaths = {}
 
 // Разбор .tgz дорогой (gunzip + sha512), поэтому кэшируем по mtime/размеру.
@@ -44,10 +45,12 @@ function parseTar(buf) {
     // Два нулевых блока = конец архива
     if (header.every(b => b === 0)) break
 
-    const prefix = header.subarray(345, 500).toString('utf8').replace(/\0/g, '')
-    const name   = header.subarray(0, 100).toString('utf8').replace(/\0/g, '')
+    // Tar strings end at the first NUL. Older npm archives have timestamp
+    // fields after the empty prefix; removing all NULs made those part of it.
+    const prefix = header.subarray(345, 500).toString('utf8').split('\0', 1)[0]
+    const name   = header.subarray(0, 100).toString('utf8').split('\0', 1)[0]
     const full   = prefix ? `${prefix}/${name}` : name
-    const size   = parseInt(header.subarray(124, 136).toString('utf8').replace(/\0/g, '').trim(), 8) || 0
+    const size   = parseInt(header.subarray(124, 136).toString('utf8').split('\0', 1)[0].trim(), 8) || 0
 
     offset += 512
     entries.push({ name: full, data: buf.subarray(offset, offset + size) })
@@ -61,11 +64,10 @@ function parseTar(buf) {
 function readPkgJson(tgzPath) {
   try {
     const entries = parseTar(gunzipSync(readFileSync(tgzPath)))
-    const entry   = entries.find(e =>
-      e.name === 'package/package.json' ||
-      e.name === './package/package.json' ||
-      (e.name.startsWith('package/') && e.name.endsWith('package.json'))
-    )
+    // npm strips one enclosing directory; DefinitelyTyped archives often use
+    // the package basename (mdurl/package.json), rather than package/.
+    // Never read a nested dependency's package.json as the archive identity.
+    const entry = entries.find(e => /^(?:\.\/)?[^/]+\/package\.json$/.test(e.name))
     return entry ? JSON.parse(entry.data.toString('utf8')) : null
   } catch {
     return null
@@ -117,13 +119,17 @@ function buildRegistry(dir) {
 
     const { name, version } = meta
     const file = basename(filePath)
-    paths[file] = filePath
+    paths[`${name}/${file}`] = filePath
+    // package-lock.json хранит исходный URL npm. Для scoped-пакета имя
+    // архива там без scope, хотя загрузчик сохраняет scope-name-version.tgz.
+    const canonicalFile = `${name.split('/').at(-1)}-${version}.tgz`
+    paths[`${name}/${canonicalFile}`] = filePath
 
     if (!reg[name]) reg[name] = { name, versions: {}, 'dist-tags': {} }
 
     // Имя tarball-файла запоминаем; абсолютный URL формируем при запросе
     // по фактическому хосту (Host header), чтобы работало по сети.
-    reg[name].versions[version] = { ...meta, _tgz: file }
+    reg[name].versions[version] = { ...meta, _tgz: canonicalFile }
 
     // latest — максимальная версия (пред-релизы младше релизов).
     const current = reg[name]['dist-tags'].latest
@@ -187,6 +193,7 @@ function rescanIfStale() {
 rescanIfStale()
 
 console.log(`[npm-registry] Папка: ${DIR || '(не задана)'}`)
+console.log(`[npm-registry] Версия сервера: ${REVISION}`)
 console.log(`[npm-registry] Загружено пакетов: ${pkgCount}`)
 console.log(`[npm-registry] Запуск на порту ${PORT}…`)
 
@@ -194,7 +201,6 @@ console.log(`[npm-registry] Запуск на порту ${PORT}…`)
 createServer((req, res) => {
   const host  = req.headers.host ?? `localhost:${PORT}`
   const url   = new URL(req.url, `http://${host}`)
-  const parts = url.pathname.split('/').filter(Boolean)
 
   // Лог каждого запроса (в реальном времени, как в verdaccio)
   const startedAt = Date.now()
@@ -202,7 +208,7 @@ createServer((req, res) => {
     const t  = new Date().toTimeString().slice(0, 8)
     const ms = Date.now() - startedAt
     const ip = (req.socket.remoteAddress ?? '').replace('::ffff:', '') || '-'
-    console.log(`[${t}] ${req.method} ${decodeURIComponent(url.pathname)} → ${res.statusCode} (${ms}ms, ${ip})`)
+    console.log(`[${t}] ${req.method} ${url.pathname} → ${res.statusCode} (${ms}ms, ${ip})`)
   })
 
   const json = (code, data) => {
@@ -211,21 +217,33 @@ createServer((req, res) => {
     res.end(body)
   }
 
+  // npm передаёт scoped-имена и как /@scope/name, и как /@scope%2fname.
+  // Сначала декодируем путь, затем выделяем имя пакета и остаток маршрута.
+  let parts
+  try {
+    parts = decodeURIComponent(url.pathname).split('/').filter(Boolean)
+  } catch {
+    json(400, { error: 'bad_request', reason: 'Invalid URL encoding' })
+    return
+  }
+  const nameParts = parts[0]?.startsWith('@') ? 2 : 1
+  const pkgName = parts.slice(0, nameParts).join('/')
+  const route = parts.slice(nameParts)
+
   // Подхватываем пакеты, скачанные уже после запуска сервера.
   rescanIfStale()
 
   // ── Ping / root ─────────────────────────────────────────────────────────
   if (url.pathname === '/' || url.pathname === '/-/ping') {
-    json(200, { ok: true, packages: pkgCount })
+    json(200, { ok: true, packages: pkgCount, revision: REVISION })
     return
   }
 
   // ── Tarball: GET /:name/-/:filename.tgz ────────────────────────────────
   // npm запрашивает /pkgname/-/pkgname-1.0.0.tgz
-  const lastTwo = parts.slice(-2)
-  if (lastTwo[0] === '-' && lastTwo[1]?.endsWith('.tgz')) {
-    const filename = decodeURIComponent(lastTwo[1])
-    const filePath = tgzPaths[filename]
+  if (route.length === 2 && route[0] === '-' && route[1].endsWith('.tgz')) {
+    const filename = route[1]
+    const filePath = tgzPaths[`${pkgName}/${filename}`]
     try {
       if (!filePath) throw new Error('unknown')
       const stat = statSync(filePath)
@@ -233,7 +251,9 @@ createServer((req, res) => {
         'Content-Type':   'application/octet-stream',
         'Content-Length': stat.size,
       })
-      createReadStream(filePath).pipe(res)
+      const stream = createReadStream(filePath)
+      stream.on('error', () => res.destroy())
+      stream.pipe(res)
     } catch {
       json(404, { error: 'not_found', reason: `file '${filename}' not found` })
     }
@@ -241,17 +261,25 @@ createServer((req, res) => {
   }
 
   // ── Метаданные пакета: GET /:name или GET /@scope/:name ──────────────────
-  const pkgName = parts[0]?.startsWith('%40') || parts[0]?.startsWith('@')
-    ? `${decodeURIComponent(parts[0])}/${decodeURIComponent(parts[1] ?? '')}`
-    : decodeURIComponent(parts[0] ?? '')
-
   const pkg = registry[pkgName]
   if (!pkg) {
     json(404, { error: 'not_found', reason: `package '${pkgName}' not found` })
     return
   }
 
-  json(200, packageDoc(pkg, host))
+  const doc = packageDoc(pkg, host)
+  if (route.length === 0) {
+    json(200, doc)
+    return
+  }
+
+  // Метаданные конкретной версии используются в том числе NpmService.
+  const version = route.length === 1 ? (pkg['dist-tags'][route[0]] ?? route[0]) : null
+  if (version && Object.hasOwn(doc.versions, version)) {
+    json(200, doc.versions[version])
+    return
+  }
+  json(404, { error: 'not_found', reason: `Version '${route.join('/')}' of '${pkgName}' not found` })
 }).listen(PORT, () => {
   console.log(`[npm-registry] Сервер запущен на порту ${PORT} (все интерфейсы)`)
   console.log(`[npm-registry] На клиенте: npm config set registry http://<сервер>:${PORT}/`)

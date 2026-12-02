@@ -45,6 +45,7 @@
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Package Downloader">
         <Directory Id="RESOURCESFOLDER" Name="Resources" />
+        <Directory Id="TOOLSFOLDER" Name="Tools" />
       </Directory>
     </StandardDirectory>
 
@@ -65,6 +66,11 @@
       </Component>
       <Component Directory="RESOURCESFOLDER">
         <File Source="$(PublishDir)\Resources\nuget-server.mjs" KeyPath="yes" />
+      </Component>
+
+      <!-- Загрузчик точных версий по package-lock.json. -->
+      <Component Directory="TOOLSFOLDER">
+        <File Source="$(PublishDir)\Tools\download-npm-lock.mjs" KeyPath="yes" />
       </Component>
 
       <!-- Ярлык в меню «Пуск». -->

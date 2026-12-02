@@ -48,6 +48,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Runtime\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </None>
+    <None Update="Tools\download-npm-lock.mjs">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
     <None Update="Resources\npm-registry.mjs">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

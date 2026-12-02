@@ -62,8 +62,7 @@ public class NugetRegistryServerService
         {
             StartInfo = new ProcessStartInfo
             {
-                FileName               = "cmd.exe",
-                Arguments              = $"/d /c node \"{scriptPath}\"",
+                FileName               = NodeRuntime.ExecutablePath,
                 WorkingDirectory       = Path.GetDirectoryName(scriptPath)!,
                 UseShellExecute        = false,
                 CreateNoWindow         = true,
@@ -80,6 +79,7 @@ public class NugetRegistryServerService
             EnableRaisingEvents = true,
         };
 
+        p.StartInfo.ArgumentList.Add(scriptPath);
         p.OutputDataReceived += (_, e) => { if (e.Data is { } s) _log?.Report(s); };
         p.ErrorDataReceived  += (_, e) =>
         {

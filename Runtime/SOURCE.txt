@@ -1,0 +1,6 @@
+Node.js v22.23.3, Windows x64
+Source: https://nodejs.org/download/release/v22.23.3/node-v22.23.3-win-x64.zip
+Archive SHA256: 2b0ff57b049cda1bbcea2240eec20467018713c1efe1f7360c2681859b90ed71
+Expected node.exe SHA256: 9c9245166b4a8e182e0b797da9c20136117ff24368eaff1fec8343a123c8db0e
+Checksums: https://nodejs.org/download/release/v22.23.3/SHASUMS256.txt
+Redistribution notices are included in LICENSE.

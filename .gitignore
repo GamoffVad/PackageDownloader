@@ -19,3 +19,8 @@ Installer/out/
 Thumbs.db
 desktop.ini
 Installer/art/
+
+# Локальная диагностика и загружаемая среда Node.js
+Diagnostics/
+Runtime/node.exe
+*.part
